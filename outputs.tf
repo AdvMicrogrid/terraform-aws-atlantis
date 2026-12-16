@@ -1,13 +1,8 @@
 # Atlantis
 output "atlantis_url" {
   description = "URL of Atlantis"
-  value       = local.atlantis_url_public
+  value       = local.atlantis_url
 }
-output "atlantis_url_internal" {
-  description = "URL of Atlantis"
-  value       = local.atlantis_url_internal
-}
-
 
 output "atlantis_url_events" {
   description = "Webhook events URL of Atlantis"
@@ -85,68 +80,40 @@ output "public_subnet_ids" {
 # ALB
 output "alb_dns_name" {
   description = "Dns name of alb"
-  value       = module.alb_public.lb_dns_name
+  value       = module.alb.lb_dns_name
 }
 
 output "alb_zone_id" {
   description = "Zone ID of alb"
-  value       = module.alb_public.lb_zone_id
+  value       = module.alb.lb_zone_id
 }
 
 output "alb_arn" {
   description = "ARN of alb"
-  value       = module.alb_public.lb_arn
+  value       = module.alb.lb_arn
 }
 
 output "alb_security_group_id" {
   description = "Security group of alb"
-  value       = module.alb_public_https_sg.security_group_id
+  value       = module.alb_https_sg.security_group_id
 }
 
 output "alb_http_listeners_id" {
   description = "Ids of alb http listeners"
-  value       = module.alb_public.http_tcp_listener_ids
+  value       = module.alb.http_tcp_listener_ids
 }
 
 output "alb_http_listeners_arn" {
   description = "ARNs of alb http listeners"
-  value       = module.alb_public.http_tcp_listener_arns
+  value       = module.alb.http_tcp_listener_arns
 }
 
 output "alb_https_listeners_id" {
   description = "Ids of alb https listeners"
-  value       = module.alb_public.https_listener_ids
+  value       = module.alb.https_listener_ids
 }
 
 output "alb_https_listeners_arn" {
   description = "ARN of alb https listeners"
-  value       = module.alb_public.https_listener_arns
-}
-output "alb_public_target_group_arn" {
-  description = "ARN of the public ALB target group"
-  value       = element(module.alb_public.target_group_arns, 0)
-}
-
-output "alb_internal_target_group_arn" {
-  description = "ARN of the internal ALB target group"
-  value       = element(module.alb_internal.target_group_arns, 0)
-}
-output "alb_public_dns_name" {
-  description = "DNS name of the public ALB"
-  value       = module.alb_public.lb_dns_name
-}
-
-output "alb_internal_dns_name" {
-  description = "DNS name of the internal ALB"
-  value       = module.alb_internal.lb_dns_name
-}
-
-output "acm_public_certificate_arn" {
-  description = "ARN of the public ACM certificate"
-  value       = module.acm_public.acm_certificate_arn
-}
-
-output "acm_internal_certificate_arn" {
-  description = "ARN of the internal ACM certificate"
-  value       = module.acm_internal.acm_certificate_arn
+  value       = module.alb.https_listener_arns
 }

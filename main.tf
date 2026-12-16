@@ -6,32 +6,23 @@ locals {
 
   # Atlantis
   atlantis_image = var.atlantis_image == "" ? "ghcr.io/runatlantis/atlantis:${var.atlantis_version}" : var.atlantis_image
-  
-   ## Atlantis URLs
-  atlantis_url_public   = "https://${module.alb_public.lb_dns_name}"
-  atlantis_url_internal = "https://${module.alb_internal.lb_dns_name}"
-
-  atlantis_url_events = "${local.atlantis_url_public}/events"
-
-  # Route53 Records
-  route53_record_public   = "${var.route53_record_name}.${data.aws_route53_zone.public_zone[0].name}"
-  route53_record_internal = "${var.internal_route53_record_name}.${data.aws_route53_zone.internal_zone[0].name}"
-
-  # Security Groups
-  alb_public_security_groups   = [module.alb_public_https_sg.security_group_id, module.alb_public_http_sg.security_group_id]
-  alb_internal_security_groups = [module.alb_internal_https_sg.security_group_id, module.alb_internal_http_sg.security_group_id]
+  atlantis_url = "https://${coalesce(
+    var.atlantis_fqdn,
+    element(concat(aws_route53_record.atlantis.*.fqdn, [""]), 0),
+    module.alb.lb_dns_name,
+    "_"
+  )}"
+  atlantis_url_events = "${local.atlantis_url}/events"
 
   # Include only one group of secrets - for github, gitlab or bitbucket
-  has_secrets = var.atlantis_gitlab_user_token != "" || var.atlantis_github_user_token != "" || var.atlantis_bitbucket_user_token != "" || var.atlantis_github_app_id != ""
+  has_secrets = var.atlantis_gitlab_user_token != "" || var.atlantis_github_user_token != "" || var.atlantis_bitbucket_user_token != ""
 
   # token
-  secret_name_key        = local.has_secrets ? var.atlantis_gitlab_user_token != "" ? "ATLANTIS_GITLAB_TOKEN" : var.atlantis_github_user_token != "" ? "ATLANTIS_GH_TOKEN" : var.atlantis_github_app_key != "" ? "ATLANTIS_GH_APP_KEY" : "ATLANTIS_BITBUCKET_TOKEN" : ""
-  secret_name_value_from = local.has_secrets ? var.atlantis_gitlab_user_token != "" ? var.atlantis_gitlab_user_token_ssm_parameter_name : var.atlantis_github_user_token != "" ? var.atlantis_github_user_token_ssm_parameter_name : var.atlantis_github_app_key != "" ? var.atlantis_github_app_key_ssm_parameter_name : var.atlantis_bitbucket_user_token_ssm_parameter_name : ""
+  secret_name_key        = local.has_secrets ? var.atlantis_gitlab_user_token != "" ? "ATLANTIS_GITLAB_TOKEN" : var.atlantis_github_user_token != "" ? "ATLANTIS_GH_TOKEN" : "ATLANTIS_BITBUCKET_TOKEN" : ""
+  secret_name_value_from = local.has_secrets ? var.atlantis_gitlab_user_token != "" ? var.atlantis_gitlab_user_token_ssm_parameter_name : var.atlantis_github_user_token != "" ? var.atlantis_github_user_token_ssm_parameter_name : var.atlantis_bitbucket_user_token_ssm_parameter_name : ""
 
   # webhook
   secret_webhook_key = local.has_secrets || var.atlantis_github_webhook_secret != "" ? var.atlantis_gitlab_user_token != "" ? "ATLANTIS_GITLAB_WEBHOOK_SECRET" : var.atlantis_github_user_token != "" || var.atlantis_github_webhook_secret != "" ? "ATLANTIS_GH_WEBHOOK_SECRET" : "ATLANTIS_BITBUCKET_WEBHOOK_SECRET" : ""
-
-
 
   # determine if the alb has authentication enabled, otherwise forward the traffic unauthenticated
   alb_authentication_method = length(keys(var.alb_authenticate_oidc)) > 0 ? "authenticate-oidc" : length(keys(var.alb_authenticate_cognito)) > 0 ? "authenticate-cognito" : "forward"
@@ -61,15 +52,11 @@ locals {
     },
     {
       name  = "ATLANTIS_ATLANTIS_URL"
-      value = local.atlantis_url_internal
+      value = local.atlantis_url
     },
     {
       name  = "ATLANTIS_GH_USER"
       value = var.atlantis_github_user
-    },
-    {
-      name  = "ATLANTIS_GH_APP_ID"
-      value = var.atlantis_github_app_id
     },
     {
       name  = "ATLANTIS_GITLAB_USER"
@@ -91,10 +78,6 @@ locals {
       name  = "ATLANTIS_HIDE_PREV_PLAN_COMMENTS"
       value = var.atlantis_hide_prev_plan_comments
     },
-    {
-      name  = "ATLANTIS_WRITE_GIT_CREDS"
-      value = var.atlantis_github_app_id != "" ? true : false
-    },
   ]
 
   # ECS task definition
@@ -115,14 +98,6 @@ locals {
       valueFrom = var.webhook_ssm_parameter_name
     },
   ] : []
-
-  # GPG Key Secret
-  container_definition_secrets_3 = [
-    {
-      name      = "ATLANTIS_GPG_KEY"
-      valueFrom = var.atlantis_gpg_ssm_parameter_name
-    },
-  ]
 
   tags = merge(
     {
@@ -155,25 +130,11 @@ data "aws_partition" "current" {}
 
 data "aws_region" "current" {}
 
-/*data "aws_route53_zone" "this" {
- count = var.create_route53_record || var.create_route53_aaaa_record ? 1 : 0
- name         = var.route53_zone_name
- private_zone = var.route53_private_zone
-}
-*/
-
-data "aws_route53_zone" "public_zone" {
+data "aws_route53_zone" "this" {
   count = var.create_route53_record || var.create_route53_aaaa_record ? 1 : 0
 
   name         = var.route53_zone_name
-  private_zone = false
-}
-
-data "aws_route53_zone" "internal_zone" {
-  count = var.create_internal_route53_record ? 1 : 0
-
-  name         = var.route53_zone_name_internal
-  private_zone = true
+  private_zone = var.route53_private_zone
 }
 
 ################################################################################
@@ -201,25 +162,6 @@ resource "aws_ssm_parameter" "atlantis_github_user_token" {
   name  = var.atlantis_github_user_token_ssm_parameter_name
   type  = "SecureString"
   value = var.atlantis_github_user_token
-
-  tags = local.tags
-}
-
-resource "aws_ssm_parameter" "atlantis_github_app_key" {
-  count = var.atlantis_github_app_key != "" ? 1 : 0
-
-  name  = var.atlantis_github_app_key_ssm_parameter_name
-  type  = "SecureString"
-  value = var.atlantis_github_app_key
-
-  tags = local.tags
-}
-
-resource "aws_ssm_parameter" "atlantis_gpg_key" {
-  name  = var.atlantis_gpg_ssm_parameter_name
-  type  = "SecureString"
-  value = var.atlantis_gpg_secret
-  tier  = "Advanced"
 
   tags = local.tags
 }
@@ -273,28 +215,29 @@ module "vpc" {
 }
 
 ################################################################################
-# Public ALB
+# ALB
 ################################################################################
-module "alb_public" {
+module "alb" {
   source  = "terraform-aws-modules/alb/aws"
   version = "v6.5.0"
 
-  name     = "${var.name}-public"
-  internal = false
+  name     = var.name
+  internal = var.internal
 
   vpc_id          = local.vpc_id
   subnets         = local.public_subnet_ids
-  security_groups = flatten([module.alb_public_https_sg.security_group_id, module.alb_public_http_sg.security_group_id])
+  security_groups = flatten([module.alb_https_sg.security_group_id, module.alb_http_sg.security_group_id, var.security_group_ids])
 
   access_logs = {
     enabled = var.alb_logging_enabled
     bucket  = var.alb_log_bucket_name
-    prefix  = "${var.alb_log_location_prefix}/public"
+    prefix  = var.alb_log_location_prefix
   }
 
   ip_address_type = var.alb_ip_address_type
 
   enable_deletion_protection = var.alb_enable_deletion_protection
+
   drop_invalid_header_fields = var.alb_drop_invalid_header_fields
 
   listener_ssl_policy_default = var.alb_listener_ssl_policy_default
@@ -303,74 +246,10 @@ module "alb_public" {
       target_group_index   = 0
       port                 = 443
       protocol             = "HTTPS"
-      certificate_arn      = var.certificate_arn == "" ? module.acm_public.acm_certificate_arn : var.certificate_arn
-      action_type          = "forward"
-    },
-  ]
-
-  http_tcp_listeners = [
-    {
-      port        = 80
-      protocol    = "HTTP"
-      action_type = "redirect"
-      redirect = {
-        port        = 443
-        protocol    = "HTTPS"
-        status_code = "HTTP_301"
-      }
-    },
-  ]
-
-  target_groups = [
-    {
-      name                 = "${var.name}-public"
-      backend_protocol     = "HTTP"
-      backend_port         = var.atlantis_port
-      target_type          = "ip"
-      deregistration_delay = 10
-      health_check = {
-        path = "/healthz"
-      }
-    },
-  ]
-
-  tags = local.tags
-}
-
-################################################################################
-# Internal ALB
-################################################################################
-module "alb_internal" {
-  source  = "terraform-aws-modules/alb/aws"
-  version = "v6.5.0"
-
-  name     = "${var.name}-internal"
-  internal = true
-
-  vpc_id          = local.vpc_id
-  subnets         = local.private_subnet_ids
-  security_groups = flatten([module.alb_internal_https_sg.security_group_id, module.alb_internal_http_sg.security_group_id])
-
-  access_logs = {
-    enabled = var.alb_logging_enabled
-    bucket  = var.alb_log_bucket_name
-    prefix  = "${var.alb_log_location_prefix}/internal"
-  }
-
-  ip_address_type = var.alb_ip_address_type
-
-  enable_deletion_protection = var.alb_enable_deletion_protection
-  drop_invalid_header_fields = var.alb_drop_invalid_header_fields
-
-  listener_ssl_policy_default = var.alb_listener_ssl_policy_default
-  https_listeners = [
-    {
-      target_group_index   = 0
-      port                 = 443
-      protocol             = "HTTPS"
-      certificate_arn      = var.internal_certificate_arn
-      action_type          = "authenticate-oidc"
+      certificate_arn      = var.certificate_arn == "" ? module.acm.acm_certificate_arn : var.certificate_arn
+      action_type          = local.alb_authentication_method
       authenticate_oidc    = var.alb_authenticate_oidc
+      authenticate_cognito = var.alb_authenticate_cognito
     },
   ]
 
@@ -389,7 +268,7 @@ module "alb_internal" {
 
   target_groups = [
     {
-      name                 = "${var.name}-internal"
+      name                 = var.name
       backend_protocol     = "HTTP"
       backend_port         = var.atlantis_port
       target_type          = "ip"
@@ -403,62 +282,75 @@ module "alb_internal" {
   tags = local.tags
 }
 
+# Forward action for certain CIDR blocks to bypass authentication (eg. GitHub webhooks)
+resource "aws_lb_listener_rule" "unauthenticated_access_for_cidr_blocks" {
+  count = var.allow_unauthenticated_access ? length(local.whitelist_unauthenticated_cidr_block_chunks) : 0
+
+  listener_arn = module.alb.https_listener_arns[0]
+  priority     = var.allow_unauthenticated_access_priority + count.index
+
+  action {
+    type             = "forward"
+    target_group_arn = module.alb.target_group_arns[0]
+  }
+
+  condition {
+    source_ip {
+      values = local.whitelist_unauthenticated_cidr_block_chunks[count.index]
+    }
+  }
+}
+
+# Forward action for certain URL paths to bypass authentication (eg. GitHub webhooks)
+resource "aws_lb_listener_rule" "unauthenticated_access_for_webhook" {
+  count = var.allow_unauthenticated_access && var.allow_github_webhooks ? 1 : 0
+
+  listener_arn = module.alb.https_listener_arns[0]
+  priority     = var.allow_unauthenticated_webhook_access_priority
+
+  action {
+    type             = "forward"
+    target_group_arn = module.alb.target_group_arns[0]
+  }
+
+  condition {
+    path_pattern {
+      values = ["/events"]
+    }
+  }
+}
+
 ################################################################################
-# Security Groups for ALBs
+# Security groups
 ################################################################################
-module "alb_public_https_sg" {
+module "alb_https_sg" {
   source  = "terraform-aws-modules/security-group/aws//modules/https-443"
   version = "v4.3.0"
 
-  name        = "${var.name}-alb-public-https"
+  name        = "${var.name}-alb-https"
   vpc_id      = local.vpc_id
-  description = "Security group for public ALB HTTPS"
+  description = "Security group with HTTPS ports open for specific IPv4 CIDR block (or everybody), egress ports are all world open"
 
-  ingress_cidr_blocks      = var.github_webhooks_cidr_blocks
-  ingress_ipv6_cidr_blocks = var.github_webhooks_ipv6_cidr_blocks
+  ingress_cidr_blocks      = sort(compact(concat(var.allow_github_webhooks ? var.github_webhooks_cidr_blocks : [], var.alb_ingress_cidr_blocks)))
+  ingress_ipv6_cidr_blocks = sort(compact(concat(var.allow_github_webhooks ? var.github_webhooks_ipv6_cidr_blocks : [], var.alb_ingress_ipv6_cidr_blocks)))
 
   tags = merge(local.tags, var.alb_https_security_group_tags)
 }
 
-module "alb_public_http_sg" {
-  source  = "terraform-aws-modules/security-group/aws//modules/https-443"
+module "alb_http_sg" {
+  source  = "terraform-aws-modules/security-group/aws//modules/http-80"
   version = "v4.3.0"
 
-  name        = "${var.name}-alb-public-http"
+  name        = "${var.name}-alb-http"
   vpc_id      = local.vpc_id
-  description = "Security group for public ALB HTTP"
+  description = "Security group with HTTP ports open for specific IPv4 CIDR block (or everybody), egress ports are all world open"
 
-  ingress_cidr_blocks      = var.github_webhooks_cidr_blocks
-  ingress_ipv6_cidr_blocks = var.github_webhooks_ipv6_cidr_blocks
+  ingress_cidr_blocks      = sort(compact(concat(var.allow_github_webhooks ? var.github_webhooks_cidr_blocks : [], var.alb_ingress_cidr_blocks)))
+  ingress_ipv6_cidr_blocks = sort(compact(concat(var.allow_github_webhooks ? var.github_webhooks_ipv6_cidr_blocks : [], var.alb_ingress_ipv6_cidr_blocks)))
 
   tags = merge(local.tags, var.alb_http_security_group_tags)
 }
-module "alb_internal_https_sg" {
-  source  = "terraform-aws-modules/security-group/aws//modules/https-443"
-  version = "v4.3.0"
 
-  name        = "${var.name}-alb-internal-https"
-  vpc_id      = local.vpc_id
-  description = "Security group for internal ALB HTTPS"
-
-  ingress_cidr_blocks      = var.internal_alb_ingress_cidr_blocks
-  #ingress_ipv6_cidr_blocks = var.internal_alb_ingress_ipv6_cidr_blocks
-
-  tags = merge(local.tags, var.alb_https_security_group_tags)
-}
-module "alb_internal_http_sg" {
-  source  = "terraform-aws-modules/security-group/aws//modules/https-443"
-  version = "v4.3.0"
-
-  name        = "${var.name}-alb-internal-http"
-  vpc_id      = local.vpc_id
-  description = "Security group for internal ALB HTTP"
-
-  ingress_cidr_blocks      = var.internal_alb_ingress_cidr_blocks
-  #ingress_ipv6_cidr_blocks = var.internal_alb_ingress_ipv6_cidr_blocks
-
-  tags = merge(local.tags, var.alb_http_security_group_tags)
-}
 module "atlantis_sg" {
   source  = "terraform-aws-modules/security-group/aws"
   version = "v4.3.0"
@@ -473,14 +365,7 @@ module "atlantis_sg" {
       to_port                  = var.atlantis_port
       protocol                 = "tcp"
       description              = "Atlantis"
-      source_security_group_id = module.alb_public_https_sg.security_group_id
-    },
-    {
-      from_port                = var.atlantis_port
-      to_port                  = var.atlantis_port
-      protocol                 = "tcp"
-      description              = "Atlantis from Internal ALB"
-      source_security_group_id = module.alb_internal_https_sg.security_group_id # Added block to allow internal ALB access
+      source_security_group_id = module.alb_https_sg.security_group_id
     },
   ]
 
@@ -488,6 +373,7 @@ module "atlantis_sg" {
 
   tags = merge(local.tags, var.atlantis_security_group_tags)
 }
+
 module "efs_sg" {
   source  = "terraform-aws-modules/security-group/aws//modules/nfs"
   version = "v4.8.0"
@@ -505,29 +391,19 @@ module "efs_sg" {
 
   tags = local.tags
 }
+
 ################################################################################
 # ACM (SSL certificate)
 ################################################################################
-module "acm_public" {
+module "acm" {
   source  = "terraform-aws-modules/acm/aws"
   version = "v3.2.0"
 
   create_certificate = var.certificate_arn == ""
 
-  domain_name = var.acm_certificate_domain_name
-  zone_id     = data.aws_route53_zone.public_zone[0].zone_id
+  domain_name = var.acm_certificate_domain_name == "" ? join(".", [var.name, var.route53_zone_name]) : var.acm_certificate_domain_name
 
-  tags = local.tags
-}
-
-module "acm_internal" {
-  source  = "terraform-aws-modules/acm/aws"
-  version = "v3.2.0"
-
-  create_certificate = var.internal_certificate_arn == ""
-
-  domain_name = var.internal_acm_certificate_domain_name
-  zone_id     = data.aws_route53_zone.internal_zone[0].zone_id
+  zone_id = var.certificate_arn == "" ? element(concat(data.aws_route53_zone.this.*.id, [""]), 0) : ""
 
   tags = local.tags
 }
@@ -535,33 +411,34 @@ module "acm_internal" {
 ################################################################################
 # Route53 records
 ################################################################################
-resource "aws_route53_record" "atlantis_public" {
+resource "aws_route53_record" "atlantis" {
   count = var.create_route53_record ? 1 : 0
 
-  zone_id = data.aws_route53_zone.public_zone[count.index].zone_id
-  name    = var.route53_record_name
+  zone_id = data.aws_route53_zone.this[0].zone_id
+  name    = var.route53_record_name != null ? var.route53_record_name : var.name
   type    = "A"
 
   alias {
-    name                   = module.alb_public.lb_dns_name
-    zone_id                = module.alb_public.lb_zone_id
+    name                   = module.alb.lb_dns_name
+    zone_id                = module.alb.lb_zone_id
     evaluate_target_health = true
   }
 }
 
-resource "aws_route53_record" "atlantis_internal" {
-  count = var.create_internal_route53_record ? 1 : 0
+resource "aws_route53_record" "atlantis_aaaa" {
+  count = var.create_route53_aaaa_record ? 1 : 0
 
-  zone_id = data.aws_route53_zone.internal_zone[count.index].zone_id
-  name    = var.internal_route53_record_name
-  type    = "A"
+  zone_id = data.aws_route53_zone.this[0].zone_id
+  name    = var.route53_record_name != null ? var.route53_record_name : var.name
+  type    = "AAAA"
 
   alias {
-    name                   = module.alb_internal.lb_dns_name
-    zone_id                = module.alb_internal.lb_zone_id
+    name                   = module.alb.lb_dns_name
+    zone_id                = module.alb.lb_zone_id
     evaluate_target_health = true
   }
 }
+
 ################################################################################
 # EFS
 ################################################################################
@@ -591,15 +468,6 @@ resource "aws_efs_access_point" "this" {
   posix_user {
     gid = local.gid
     uid = local.uid
-  }
-
-  root_directory {
-    path = "/home/atlantis"
-    creation_info {
-      owner_gid   = local.gid
-      owner_uid   = local.uid
-      permissions = 0750
-    }
   }
 }
 
@@ -658,16 +526,11 @@ resource "aws_iam_role" "ecs_task_execution" {
   tags = local.tags
 }
 
-# resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
-#   for_each = toset(local.policies_arn)
-
-#   role       = aws_iam_role.ecs_task_execution.id
-#   policy_arn = each.value
-#}
 resource "aws_iam_role_policy_attachment" "ecs_task_execution" {
-  count      = length(local.policies_arn)
+  for_each = toset(local.policies_arn)
+
   role       = aws_iam_role.ecs_task_execution.id
-  policy_arn = local.policies_arn[count.index]
+  policy_arn = each.value
 }
 
 # ref: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data.html
@@ -679,9 +542,7 @@ data "aws_iam_policy_document" "ecs_task_access_secrets" {
       aws_ssm_parameter.webhook.*.arn,
       aws_ssm_parameter.atlantis_github_user_token.*.arn,
       aws_ssm_parameter.atlantis_gitlab_user_token.*.arn,
-      aws_ssm_parameter.atlantis_bitbucket_user_token.*.arn,
-      aws_ssm_parameter.atlantis_github_app_key.*.arn,
-      aws_ssm_parameter.atlantis_gpg_key.*.arn
+      aws_ssm_parameter.atlantis_bitbucket_user_token.*.arn
     ])
 
     actions = [
@@ -705,7 +566,7 @@ data "aws_iam_policy_document" "ecs_task_access_secrets_with_kms" {
 }
 
 resource "aws_iam_role_policy" "ecs_task_access_secrets" {
-  count = var.atlantis_github_user_token != "" || var.atlantis_gitlab_user_token != "" || var.atlantis_bitbucket_user_token != "" || var.atlantis_github_app_id != "" ? 1 : 0
+  count = var.atlantis_github_user_token != "" || var.atlantis_gitlab_user_token != "" || var.atlantis_bitbucket_user_token != "" ? 1 : 0
 
   name = "ECSTaskAccessSecretsPolicy"
 
@@ -775,7 +636,6 @@ module "container_definition_github_gitlab" {
   secrets = concat(
     local.container_definition_secrets_1,
     local.container_definition_secrets_2,
-    local.container_definition_secrets_3,
     var.custom_environment_secrets,
   )
 }
@@ -911,18 +771,10 @@ resource "aws_ecs_service" "atlantis" {
     assign_public_ip = var.ecs_service_assign_public_ip
   }
 
-  # Attach the public ALB target group
   load_balancer {
     container_name   = var.name
     container_port   = var.atlantis_port
-    target_group_arn = element(module.alb_public.target_group_arns, 0)
-  }
-
-  # Attach the internal ALB target group
-  load_balancer {
-    container_name   = var.name
-    container_port   = var.atlantis_port
-    target_group_arn = element(module.alb_internal.target_group_arns, 1)
+    target_group_arn = element(module.alb.target_group_arns, 0)
   }
 
   dynamic "load_balancer" {
