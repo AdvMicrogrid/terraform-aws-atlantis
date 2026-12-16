@@ -268,10 +268,22 @@ variable "webhook_ssm_parameter_name" {
   default     = "/atlantis/webhook/secret"
 }
 
+variable "atlantis_gpg_ssm_parameter_name" {
+  description = "Name of SSM parameter to keep gpg key"
+  type        = string
+  default     = "/atlantis/gpg/secret"
+}
+
 variable "atlantis_github_user_token_ssm_parameter_name" {
   description = "Name of SSM parameter to keep atlantis_github_user_token"
   type        = string
   default     = "/atlantis/github/user/token"
+}
+
+variable "atlantis_github_app_key_ssm_parameter_name" {
+  description = "Name of SSM parameter to keep atlantis_github_app_key"
+  type        = string
+  default     = "/atlantis/github/app/key"
 }
 
 variable "atlantis_gitlab_user_token_ssm_parameter_name" {
@@ -566,7 +578,7 @@ variable "atlantis_log_level" {
 variable "atlantis_hide_prev_plan_comments" {
   description = "Enables atlantis server --hide-prev-plan-comments hiding previous plan comments on update"
   type        = string
-  default     = "false"
+  default     = "true"
 }
 
 # Github
@@ -578,6 +590,24 @@ variable "atlantis_github_user" {
 
 variable "atlantis_github_user_token" {
   description = "GitHub token of the user that is running the Atlantis command"
+  type        = string
+  default     = ""
+}
+
+variable "atlantis_gpg_secret" {
+  description = "GPG secret"
+  type        = string
+  default     = ""
+}
+
+variable "atlantis_github_app_id" {
+  description = "GitHub id of the app that is running the Atlantis command"
+  type        = string
+  default     = ""
+}
+
+variable "atlantis_github_app_key" {
+  description = "GitHub key pem of the app that is running the Atlantis command"
   type        = string
   default     = ""
 }
@@ -716,5 +746,45 @@ variable "create_route53_aaaa_record" {
 variable "runtime_platform" {
   description = "Configuration block for runtime_platform that containers in your task may use."
   type        = any
-  default     = {}
+  default     = null
+}
+variable "hosted_zone_internal" {
+  description = "Internal hosted zone for Atlantis"
+  type        = string
+}
+variable "internal_acm_certificate_domain_name" {
+  description = "Domain name for internal ACM certificate"
+  type        = string
+}
+
+variable "internal_alb_ingress_cidr_blocks" {
+  description = "List of IPv4 CIDR ranges for internal ALB ingress rules."
+  type        = list(string)
+  default     = ["10.4.0.0/16"]
+}
+variable "internal_certificate_arn" {
+  description = "ARN of certificate issued by AWS ACM. If empty, a new ACM certificate will be created and validated using Route53 DNS"
+  type        = string
+  default     = ""
+}
+
+variable "create_internal_route53_record" {
+  description = "Flag to create internal Route53 record"
+  type        = bool
+  default     = true
+}
+variable "internal_alb_ingress_ipv6_cidr_blocks" {
+  description = "List of IPv6 CIDR ranges for internal ALB ingress rules."
+  type        = list(string)
+  default     = []
+}
+
+variable "route53_zone_name_internal" {
+  description = "Internal Route53 zone name"
+  type        = string
+}
+
+variable "internal_route53_record_name" {
+  description = "Route53 record name for internal ALB"
+  type        = string
 }
